@@ -1,0 +1,1863 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Level Editor — Space Shooter</title>
+<style>
+  :root {
+    --bg: #14161a;
+    --panel: #1c1f25;
+    --panel-2: #22262e;
+    --line: #313742;
+    --text: #dde2ea;
+    --dim: #8b94a3;
+    --accent: #59a6ff;
+    --err: #ff5f56;
+    --warn: #ffc043;
+    --info: #6cc7a1;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    height: 100%;
+    margin: 0;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 13px/1.4 ui-sans-serif, -apple-system, "Segoe UI", sans-serif;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  /* ---------- toolbar ---------- */
+
+  #toolbar {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 8px 12px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
+    flex: none;
+    flex-wrap: wrap;
+  }
+
+  .group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .group + .group { border-left: 1px solid var(--line); padding-left: 14px; }
+
+  label { color: var(--dim); }
+
+  input[type=text], input[type=number] {
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    color: var(--text);
+    border-radius: 4px;
+    padding: 4px 6px;
+    font: inherit;
+  }
+
+  input[type=text] { width: 110px; }
+  input[type=number] { width: 70px; }
+
+  button {
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    color: var(--text);
+    border-radius: 4px;
+    padding: 5px 10px;
+    font: inherit;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  button:hover:not(:disabled) { background: #2b3039; }
+  button:disabled { opacity: .4; cursor: default; }
+  button.on { background: var(--accent); border-color: var(--accent); color: #08101c; font-weight: 600; }
+
+  .swatch {
+    display: inline-block;
+    width: 16px;
+    height: 16px;
+    border-radius: 3px;
+    border: 1px solid rgba(255,255,255,.25);
+    vertical-align: -3px;
+    margin-right: 5px;
+    background-size: contain;
+    background-position: center;
+    background-repeat: no-repeat;
+  }
+
+  /* ---------- canvas area ---------- */
+
+  #stage {
+    flex: 1 1 auto;
+    min-height: 0;
+    position: relative;
+    overflow: hidden;
+  }
+
+  #view {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  #view.blocked { cursor: not-allowed; }
+
+  #hscroll {
+    flex: none;
+    overflow-x: auto;
+    overflow-y: hidden;
+    background: var(--panel);
+    border-top: 1px solid var(--line);
+  }
+
+  #hscroll > div { height: 1px; }
+
+  /* ---------- warnings ---------- */
+
+  #warnings {
+    flex: none;
+    max-height: 150px;
+    overflow-y: auto;
+    background: var(--panel);
+    border-top: 1px solid var(--line);
+    padding: 4px 0;
+  }
+
+  #warnings.collapsed { display: none; }
+
+  .warn-row {
+    padding: 3px 12px;
+    cursor: pointer;
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+  }
+
+  .warn-row:hover { background: var(--panel-2); }
+  .warn-row .tag { font-weight: 700; font-size: 11px; letter-spacing: .04em; }
+  .warn-row.error .tag { color: var(--err); }
+  .warn-row.warn  .tag { color: var(--warn); }
+  .warn-row.info  .tag { color: var(--info); }
+  .warn-row .where { color: var(--dim); margin-left: auto; font-variant-numeric: tabular-nums; }
+
+  #status {
+    flex: none;
+    display: flex;
+    gap: 18px;
+    padding: 5px 12px;
+    background: var(--panel);
+    border-top: 1px solid var(--line);
+    color: var(--dim);
+    font-variant-numeric: tabular-nums;
+  }
+
+  #status b { color: var(--text); font-weight: 600; }
+
+  #toast {
+    position: absolute;
+    left: 50%;
+    bottom: 18px;
+    transform: translateX(-50%);
+    background: #0d0f13ee;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 7px 14px;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity .18s;
+    max-width: 80%;
+  }
+
+  #toast.show { opacity: 1; }
+
+  #help {
+    color: var(--dim);
+    margin-left: auto;
+    font-size: 12px;
+  }
+</style>
+</head>
+<body>
+
+<div id="toolbar">
+  <div class="group">
+    <label for="stageName">Stage</label>
+    <input type="text" id="stageName" value="scene1" spellcheck="false">
+  </div>
+
+  <div class="group">
+    <label for="colsInput">Columns</label>
+    <input type="number" id="colsInput" min="16" max="4000" step="1" value="720">
+    <span id="lenLabel" style="color:var(--dim)"></span>
+  </div>
+
+  <div class="group">
+    <button id="btnLoad">Load CSVs…</button>
+    <button id="btnSave">Save CSVs</button>
+    <input type="file" id="fileInput" accept=".csv" multiple hidden>
+  </div>
+
+  <div class="group">
+    <button id="tabTerrain" class="on">Terrain</button>
+    <button id="tabEnemy">Enemy</button>
+    <button id="tabPowerup">PowerUp</button>
+    <button id="tabSpecial">Special</button>
+  </div>
+
+  <div class="group" id="tools">
+    <button id="toolBrush" class="on" title="Paint single tiles (B)">Brush</button>
+    <button id="toolRect" title="Click a start and an end corner to fill the block between (R)">Rect fill</button>
+  </div>
+
+  <div class="group" id="palette"></div>
+
+  <div class="group">
+    <button id="btnView" title="Toggle Simple / Sprite view (V)">Simple view</button>
+  </div>
+
+  <div class="group">
+    <button id="btnUndo" title="Ctrl+Z">Undo</button>
+    <button id="btnRedo" title="Ctrl+Shift+Z">Redo</button>
+  </div>
+
+  <div class="group">
+    <button id="btnZoomOut">−</button>
+    <span id="zoomLabel" style="color:var(--dim);min-width:42px;text-align:center">50%</span>
+    <button id="btnZoomIn">+</button>
+  </div>
+
+  <div id="help"></div>
+</div>
+
+<div id="stage">
+  <canvas id="view"></canvas>
+  <div id="toast"></div>
+</div>
+
+<div id="hscroll"><div id="hscrollInner"></div></div>
+
+<div id="warnings"></div>
+
+<div id="status">
+  <span>Length <b id="stLen">—</b></span>
+  <span>Spawns <b id="stSpawns">0</b></span>
+  <span>Cursor <b id="stCursor">—</b></span>
+  <span id="stSel"></span>
+</div>
+
+<script src="config.js"></script>
+<script>
+"use strict";
+
+/* =========================================================================
+   Level Editor for the Java/Swing side-scrolling shooter.
+   Emits <stage>-terrain.csv and <stage>-spawns.csv per LEVEL_FORMAT.md.
+   Self-contained: no build step, no server, no dependencies.
+
+   Spawn types, tile looks and sprite paths all come from config.js.
+   ========================================================================= */
+
+// ---- constants from the game spec ---------------------------------------
+
+const ROWS = 14;              // 700px screen / 50px tiles
+const TILE = 50;              // px
+const SCREEN_W = 716;         // px — spawn x is always this
+const SCROLL_PX_PER_FRAME = 2;
+const FPS = 60;
+const PLAYER_MAX_Y = 640;     // player's vertical movement clamp
+
+// ---- config --------------------------------------------------------------
+// config.js is optional; these defaults keep the editor usable without it.
+
+const DEFAULT_CONFIG = {
+  spriteDir: "images/",
+  tiles: {
+    1: { label: "Cave left",   code: "CL", color: "rgb(84,63,48)",   sprite: "" },
+    2: { label: "Stone",       code: "ST", color: "rgb(95,100,110)", sprite: "" },
+    3: { label: "Cave upper",  code: "CU", color: "rgb(74,56,43)",   sprite: "" },
+    4: { label: "Cave lower",  code: "CD", color: "rgb(66,50,39)",   sprite: "" },
+    5: { label: "Cave middle", code: "CM", color: "rgb(58,45,36)",   sprite: "" },
+    6: { label: "Cave right",  code: "CR", color: "rgb(84,63,48)",   sprite: "" },
+    7: { label: "Cave block",  code: "CB", color: "rgb(90,68,50)",   sprite: "" },
+  },
+  tileRules: {
+    3: { below: 5 },
+    4: { above: 5 },
+  },
+  brushes: [
+    { label: "Cave platform", code: "CP", left: 1, mid: 7, right: 6 },
+  ],
+  spawnTypes: [
+    { type: "Alien1",            code: "A1",  category: "enemy",   color: "#ff6b6b", speed: 1, size: [57, 44],   sprite: "" },
+    { type: "Alien2",            code: "A2",  category: "enemy",   color: "#b48bff", speed: 1, size: [61, 56],   sprite: "" },
+    { type: "Mage",              code: "MG",  category: "enemy",   color: "#4fd1ff", speed: 2, size: [106, 96],  sprite: "" },
+    { type: "Obstacle",          code: "O",   category: "enemy",   color: "#c98b52", speed: 2, size: [41, 42],   sprite: "" },
+    { type: "PowerUp-SpeedUp",   code: "P1",  category: "powerup", color: "#5ad1a0", speed: 2, size: [27, 36],   sprite: "" },
+    { type: "PowerUp-MultiShot", code: "P2",  category: "powerup", color: "#ffc043", speed: 2, size: [59, 36],   sprite: "" },
+    { type: "PowerUp-SplitShot", code: "P3",  category: "powerup", color: "#7ee08a", speed: 2, size: [33, 36],   sprite: "" },
+    { type: "PowerUp-BigShot",   code: "P4",  category: "powerup", color: "#ff9ad5", speed: 2, size: [38, 36],   sprite: "" },
+    { type: "PowerUp-Heal",      code: "P5",  category: "powerup", color: "#ff6f91", speed: 2, size: [36, 36],   sprite: "" },
+    { type: "Boss",              code: "B",   category: "special", color: "#ff3b6b", speed: 2, size: [266, 240], sprite: "", unique: true },
+    { type: "StageEnd",          code: "END", category: "special", color: "#59a6ff", speed: 2, size: [50, 50],   sprite: "", unique: true, marker: true },
+  ],
+  startInSpriteView: true,
+  defaultColumns: 720,
+  animateSprites: true,
+};
+
+const CFG = Object.assign({}, DEFAULT_CONFIG,
+  (typeof window !== "undefined" && window.EDITOR_CONFIG) || {});
+
+const TILES = CFG.tiles || DEFAULT_CONFIG.tiles;
+const TILE_VALUES = Object.keys(TILES).map(Number).sort((a, b) => a - b);
+
+// Composite brushes: one palette entry that fills a block with capped edges.
+const BRUSHES = (CFG.brushes || []).filter(b => b && TILES[b.mid]);
+
+// Tileset rules: what a tile drags along with it. Only ids the palette knows.
+const TILE_RULES = {};
+for (const [k, rule] of Object.entries(CFG.tileRules || {})) {
+  if (!TILES[k] || !rule) continue;
+  const clean = {};
+  if (TILES[rule.below]) clean.below = rule.below;
+  if (TILES[rule.above]) clean.above = rule.above;
+  if (clean.below || clean.above) TILE_RULES[k] = clean;
+}
+
+// type string -> definition. Keyed lookup for drawing; the array keeps palette order.
+const TYPE_LIST = CFG.spawnTypes || DEFAULT_CONFIG.spawnTypes;
+const TYPES = {};
+for (const t of TYPE_LIST) TYPES[t.type] = t;
+
+const typesIn = cat => TYPE_LIST.filter(t => (t.category || "enemy") === cat);
+
+/** A spawn type not present in config.js still has to render and export. */
+function typeDef(name) {
+  return TYPES[name] || { type: name, code: "?", category: "enemy", color: "#ffffff", speed: 2, size: [50, 50], sprite: "" };
+}
+
+// ---- sprites -------------------------------------------------------------
+// Loaded as plain <img> from the local folder — works over file:// because
+// image loads aren't subject to the fetch/XHR restriction. A missing or broken
+// image simply leaves the slot empty and everything falls back to Simple view.
+
+const sprites = new Map();          // path -> { img, ok }
+let spritesPending = 0;
+const missingSprites = [];
+
+function loadSprite(file) {
+  if (!file || typeof Image === "undefined") return;
+  const path = (CFG.spriteDir || "") + file;
+  if (sprites.has(path)) return;
+  const rec = { img: new Image(), ok: false };
+  sprites.set(path, rec);
+  spritesPending++;
+  rec.img.onload = () => { rec.ok = true; spritesPending--; onSpriteSettled(); };
+  rec.img.onerror = () => { spritesPending--; missingSprites.push(path); onSpriteSettled(); };
+  rec.img.src = path;
+}
+
+function onSpriteSettled() {
+  if (spritesPending > 0) return;
+  buildPalette();
+  setAnimation();
+  draw();
+  if (missingSprites.length) {
+    toast(`Sprite not found: ${missingSprites.join(", ")} — using Simple view for those`);
+  }
+}
+
+function spriteFor(def) {
+  if (!def.sprite) return null;
+  const rec = sprites.get((CFG.spriteDir || "") + def.sprite);
+  return rec && rec.ok ? rec.img : null;
+}
+
+const anySpritesConfigured = () =>
+  TYPE_LIST.some(t => t.sprite) || TILE_VALUES.some(v => TILES[v].sprite);
+
+function loadAllSprites() {
+  for (const t of TYPE_LIST) loadSprite(t.sprite);
+  for (const v of TILE_VALUES) loadSprite(TILES[v].sprite);
+}
+
+// ---- world <-> frame mapping --------------------------------------------
+// Terrain scrolls left 2px/frame. An object spawned at screen x=716 on frame F
+// sits at world pixel F*2 + 716. Inverting gives the frame for a world pixel.
+
+const worldXToFrame = wx => Math.round((wx - SCREEN_W) / SCROLL_PX_PER_FRAME);
+const frameToWorldX = f  => f * SCROLL_PX_PER_FRAME + SCREEN_W;
+
+// ---- state ---------------------------------------------------------------
+
+// One level per session, as in v1: build scene1, save, reload, build scene2.
+
+let cols = CFG.defaultColumns || 720;
+let terrain = new Uint8Array(ROWS * cols);
+let spawns = new Map();                // frame -> { type, y }   (x is always 716)
+let tab = "terrain";                   // "terrain" | "enemy" | "powerup" | "special"
+let terrainBrush = TILE_VALUES[0] || 1;
+let brushFor = {                       // remembered per spawn tab
+  enemy:   (typesIn("enemy")[0]   || {}).type || "Alien1",
+  powerup: (typesIn("powerup")[0] || {}).type || "PowerUp-SpeedUp",
+  special: (typesIn("special")[0] || {}).type || "StageEnd",
+};
+let terrainBrushDef = null;      // composite brush, or null for a plain tile
+let terrainTool = "brush";       // "brush" | "rect"
+let rectAnchor = null;           // { row, col } — first corner of a click-click rect
+let spriteView = false;
+let zoom = 0.5;
+let scrollX = 0;                 // world px at the left edge of the canvas
+let selection = null;            // { a, b } inclusive column range
+let clipboard = null;            // { w, data: Uint8Array }
+let selectedFrame = null;        // currently selected spawn
+let cursor = null;               // { col, row, frame } under the mouse
+let undoStack = [];
+let redoStack = [];
+
+// The spec's own math is `columns = frames x 2 / 50`, i.e. a spawn's frame is
+// measured against the LEFT edge of the screen. A spawn in the last screen's
+// worth of the stage therefore sits up to 716px past the drawn grid — the game
+// wraps the terrain there, and nothing after the StageEnd/Boss is visible
+// anyway. Allowing it is what makes the shipped 720-column, 18000-frame stages
+// round-trip through the editor.
+const maxFrame = () => Math.floor((cols * TILE) / SCROLL_PX_PER_FRAME);
+const worldW = () => cols * TILE + SCREEN_W;
+const at = (r, c) => terrain[r * cols + c];
+const setAt = (r, c, v) => { terrain[r * cols + c] = v; };
+const isSpawnTab = () => tab === "enemy" || tab === "powerup" || tab === "special";
+const currentBrushType = () => brushFor[tab];
+
+// ---- DOM refs ------------------------------------------------------------
+
+const $ = id => document.getElementById(id);
+const canvas = $("view");
+const ctx = canvas.getContext("2d");
+
+// =========================================================================
+// Undo / redo
+// =========================================================================
+
+function snapshot() {
+  return { cols, terrain: terrain.slice(), spawns: new Map(spawns) };
+}
+
+function restore(s) {
+  cols = s.cols;
+  terrain = s.terrain.slice();
+  spawns = new Map(s.spawns);
+  $("colsInput").value = cols;
+  selection = null;
+  selectedFrame = null;
+}
+
+let pendingUndo = null;
+
+/** Capture state before a mutation. Call commitEdit() after, or discardEdit(). */
+function beginEdit() {
+  pendingUndo = snapshot();
+}
+
+function commitEdit() {
+  if (!pendingUndo) return;
+  undoStack.push(pendingUndo);
+  if (undoStack.length > 100) undoStack.shift();
+  redoStack.length = 0;
+  pendingUndo = null;
+  onChange();
+}
+
+function discardEdit() { pendingUndo = null; }
+
+/** Single atomic mutation: snapshot, run, commit. */
+function edit(fn) {
+  beginEdit();
+  const changed = fn();
+  if (changed === false) discardEdit();
+  else commitEdit();
+}
+
+function undo() {
+  if (!undoStack.length) return;
+  redoStack.push(snapshot());
+  restore(undoStack.pop());
+  onChange();
+}
+
+function redo() {
+  if (!redoStack.length) return;
+  undoStack.push(snapshot());
+  restore(redoStack.pop());
+  onChange();
+}
+
+// =========================================================================
+// Resizing the level
+// =========================================================================
+
+function setCols(next) {
+  next = Math.max(16, Math.min(4000, Math.floor(next) || 0));
+  if (next === cols) return;
+
+  if (next < cols) {
+    const lostFrame = Math.floor((next * TILE) / SCROLL_PX_PER_FRAME);
+    const lostSpawns = [...spawns.keys()].filter(f => f > lostFrame).length;
+    const msg = `Shrink to ${next} columns? ${cols - next} columns of terrain` +
+                (lostSpawns ? ` and ${lostSpawns} spawn(s)` : "") + " will be deleted.";
+    if (!confirm(msg)) { $("colsInput").value = cols; return; }
+  }
+
+  edit(() => {
+    const grid = new Uint8Array(ROWS * next);
+    const copyW = Math.min(cols, next);
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < copyW; c++) grid[r * next + c] = at(r, c);
+    }
+    cols = next;
+    terrain = grid;                                     // padded with 0 on grow
+    const lim = maxFrame();
+    for (const f of [...spawns.keys()]) if (f > lim) spawns.delete(f);
+    selection = null;
+    return true;
+  });
+  $("colsInput").value = cols;
+  clampScroll();
+}
+
+// =========================================================================
+// Spawn placement
+// =========================================================================
+
+/** Nearest free frame to `f`, searching outward. Null if the level has no room. */
+function freeFrame(f) {
+  const lim = maxFrame();
+  if (f < 0 || f > lim) return null;
+  if (!spawns.has(f)) return f;
+  for (let d = 1; d <= 600; d++) {
+    if (f + d <= lim && !spawns.has(f + d)) return f + d;
+    if (f - d >= 0   && !spawns.has(f - d)) return f - d;
+  }
+  return null;
+}
+
+function placeSpawn(frame, type, y) {
+  const def = typeDef(type);
+  const f = freeFrame(frame);
+  if (f === null) { toast("No free frame nearby"); return null; }
+
+  if (def.marker) y = 0;
+
+  edit(() => {
+    // One-per-stage types (Boss, StageEnd) move instead of multiplying.
+    if (def.unique) {
+      for (const [ef, es] of [...spawns]) if (es.type === type) spawns.delete(ef);
+    }
+    spawns.set(f, { type, y });
+    return true;
+  });
+  selectedFrame = f;
+  if (f !== frame) toast(`Frame ${frame} taken → placed at ${f}`);
+  else if (def.unique) toast(`${type} set at frame ${f} (${(f / FPS).toFixed(1)}s)`);
+  return f;
+}
+
+/** Spawn whose marker contains this world point, or null. Nearest wins. */
+function spawnAt(wx, wy) {
+  let best = null, bestD = Infinity;
+  for (const [f, s] of spawns) {
+    const def = typeDef(s.type);
+    const [sw, sh] = def.size || [TILE, TILE];
+    const hitW = def.marker ? 12 : Math.max(17, sw / 2);
+    const hitH = def.marker ? ROWS * TILE : Math.max(17, sh / 2);
+    const sx = frameToWorldX(f), sy = def.marker ? ROWS * TILE / 2 : s.y + TILE / 2;
+    const dx = Math.abs(wx - sx), dy = Math.abs(wy - sy);
+    if (dx <= hitW && dy <= hitH && dx + dy < bestD) { best = f; bestD = dx + dy; }
+  }
+  return best;
+}
+
+// =========================================================================
+// Canvas rendering
+// =========================================================================
+
+function resizeCanvas() {
+  const dpr = window.devicePixelRatio || 1;
+  const box = $("stage").getBoundingClientRect();
+  canvas.width = Math.max(1, Math.round(box.width * dpr));
+  canvas.height = Math.max(1, Math.round(box.height * dpr));
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  syncScrollbar();
+  draw();
+}
+
+function viewW() { return $("stage").getBoundingClientRect().width; }
+function worldVisibleW() { return viewW() / zoom; }
+
+function clampScroll() {
+  const max = Math.max(0, worldW() - worldVisibleW());
+  scrollX = Math.max(0, Math.min(max, scrollX));
+  syncScrollbar();
+}
+
+function syncScrollbar() {
+  $("hscrollInner").style.width = (worldW() * zoom) + "px";
+  $("hscroll").scrollLeft = scrollX * zoom;
+}
+
+const RULER_H = 34;
+
+function draw() {
+  const w = viewW();
+  const h = $("stage").getBoundingClientRect().height;
+  ctx.clearRect(0, 0, w, h);
+
+  const gridTop = RULER_H;
+  const gridH = ROWS * TILE * zoom;
+
+  const c0 = Math.max(0, Math.floor(scrollX / TILE));
+  const c1 = Math.min(cols - 1, Math.ceil((scrollX + w / zoom) / TILE));
+
+  const sx = wx => (wx - scrollX) * zoom;             // world px -> canvas px
+  const sy = wy => gridTop + wy * zoom;
+
+  // --- background
+  ctx.fillStyle = "#0f1115";
+  ctx.fillRect(0, gridTop, w, gridH);
+
+  // --- tiles
+  const dim = isSpawnTab();
+  const showCodes = !spriteView && zoom >= 0.45;
+  for (let c = c0; c <= c1; c++) {
+    for (let r = 0; r < ROWS; r++) {
+      const v = at(r, c);
+      if (!v) continue;
+      const def = TILES[v] || { color: "rgb(90,65,45)", code: String(v) };
+      const x = sx(c * TILE), y = sy(r * TILE), sz = TILE * zoom;
+      ctx.globalAlpha = dim ? 0.45 : 1;
+
+      const img = spriteView ? spriteFor(def) : null;
+      if (img) {
+        ctx.drawImage(img, x, y, sz + 0.5, sz + 0.5);
+      } else {
+        ctx.fillStyle = def.color;
+        ctx.fillRect(x, y, sz + 0.5, sz + 0.5);
+        if (showCodes && def.code) {
+          ctx.fillStyle = "rgba(255,255,255,.30)";
+          ctx.font = `${Math.max(9, Math.round(sz * 0.3))}px ui-monospace, monospace`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(def.code, x + sz / 2, y + sz / 2);
+          ctx.textAlign = "left";
+          ctx.textBaseline = "alphabetic";
+        }
+      }
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  // --- grid lines
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = "rgba(255,255,255,.055)";
+  ctx.beginPath();
+  for (let c = c0; c <= c1 + 1; c++) {
+    const x = Math.round(sx(c * TILE)) + 0.5;
+    ctx.moveTo(x, gridTop); ctx.lineTo(x, gridTop + gridH);
+  }
+  for (let r = 0; r <= ROWS; r++) {
+    const y = Math.round(sy(r * TILE)) + 0.5;
+    ctx.moveTo(0, y); ctx.lineTo(w, y);
+  }
+  ctx.stroke();
+
+  // --- every-10th-column emphasis
+  ctx.strokeStyle = "rgba(255,255,255,.14)";
+  ctx.beginPath();
+  for (let c = c0 - (c0 % 10); c <= c1 + 10; c += 10) {
+    const x = Math.round(sx(c * TILE)) + 0.5;
+    ctx.moveTo(x, gridTop); ctx.lineTo(x, gridTop + gridH);
+  }
+  ctx.stroke();
+
+  // --- the tail past the last column: the game wraps the terrain back to
+  //     column 0 here, so spawns are still legal but there is nothing to paint.
+  const tailX = sx(cols * TILE);
+  if (tailX < w) {
+    const tailW = Math.min(w - tailX, SCREEN_W * zoom);
+    ctx.fillStyle = "rgba(89,166,255,.07)";
+    ctx.fillRect(tailX, gridTop, tailW, gridH);
+    ctx.strokeStyle = "rgba(89,166,255,.45)";
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(Math.round(tailX) + 0.5, gridTop);
+    ctx.lineTo(Math.round(tailX) + 0.5, gridTop + gridH);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    if (tailW > 120) {
+      ctx.fillStyle = "rgba(150,190,255,.75)";
+      ctx.font = "11px ui-sans-serif, sans-serif";
+      ctx.fillText("terrain wraps to column 0", tailX + 8, gridTop + 16);
+    }
+  }
+
+  // --- player reachability line (y = 640)
+  ctx.strokeStyle = "rgba(255,192,67,.30)";
+  ctx.setLineDash([5, 5]);
+  ctx.beginPath();
+  const yr = Math.round(sy(PLAYER_MAX_Y)) + 0.5;
+  ctx.moveTo(0, yr); ctx.lineTo(w, yr);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // --- no-spawn zone (world x < 716 can never hold a spawn: frame would be < 0)
+  if (isSpawnTab()) {
+    const zx = sx(SCREEN_W);
+    if (zx > 0) {
+      ctx.fillStyle = "rgba(255,95,86,.10)";
+      ctx.fillRect(0, gridTop, Math.min(zx, w), gridH);
+      ctx.strokeStyle = "rgba(255,95,86,.55)";
+      ctx.beginPath();
+      ctx.moveTo(Math.round(zx) + 0.5, gridTop);
+      ctx.lineTo(Math.round(zx) + 0.5, gridTop + gridH);
+      ctx.stroke();
+      if (zx > 60) {
+        ctx.fillStyle = "rgba(255,150,140,.8)";
+        ctx.font = "11px ui-sans-serif, sans-serif";
+        ctx.fillText("no spawns before frame 0", 8, gridTop + 16);
+      }
+    }
+  }
+
+  // --- selection
+  if (selection) {
+    const a = Math.min(selection.a, selection.b), b = Math.max(selection.a, selection.b);
+    ctx.fillStyle = "rgba(89,166,255,.16)";
+    ctx.fillRect(sx(a * TILE), gridTop, (b - a + 1) * TILE * zoom, gridH);
+    ctx.strokeStyle = "rgba(89,166,255,.85)";
+    ctx.strokeRect(Math.round(sx(a * TILE)) + 0.5, gridTop + 0.5,
+                   Math.round((b - a + 1) * TILE * zoom), gridH - 1);
+  }
+
+  // --- spawn markers. Off-tab categories are drawn faded so they still give
+  //     context without competing with what you're placing.
+  for (const [f, s] of spawns) {
+    const wx = frameToWorldX(f);
+    if (wx < scrollX - 800 || wx > scrollX + w / zoom + 400) continue;
+    const def = typeDef(s.type);
+    const active = !isSpawnTab() || (def.category || "enemy") === tab;
+    ctx.globalAlpha = active ? 1 : 0.35;
+    drawSpawn(f, s, sx(wx), sy(s.y + TILE / 2));
+    ctx.globalAlpha = 1;
+  }
+
+  // --- viewport frame: what the player actually sees at once (716px)
+  ctx.strokeStyle = "rgba(255,255,255,.5)";
+  ctx.setLineDash([8, 6]);
+  ctx.lineWidth = 2;
+  const vx = 12;
+  ctx.strokeRect(vx, gridTop + 1, SCREEN_W * zoom, gridH - 2);
+  ctx.setLineDash([]);
+  ctx.lineWidth = 1;
+  ctx.fillStyle = "rgba(255,255,255,.45)";
+  ctx.font = "11px ui-sans-serif, sans-serif";
+  ctx.fillText("one screen", vx + 5, gridTop + gridH - 6);
+
+  // --- hover ghost
+  if (cursor) drawHover(sx, sy);
+
+  drawRuler(w, c0, c1, sx);
+}
+
+function drawSpawn(f, s, x, y) {
+  const def = typeDef(s.type);
+  const sel = f === selectedFrame;
+
+  // Markers (StageEnd) are not entities — draw them as a full-height line.
+  if (def.marker) {
+    const top = RULER_H, h = ROWS * TILE * zoom;
+    ctx.strokeStyle = def.color;
+    ctx.lineWidth = sel ? 4 : 2;
+    ctx.setLineDash([10, 6]);
+    ctx.beginPath();
+    ctx.moveTo(x, top); ctx.lineTo(x, top + h);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.lineWidth = 1;
+
+    const label = ` ${def.type} `;
+    ctx.font = "bold 11px ui-sans-serif, sans-serif";
+    const tw = ctx.measureText(label).width;
+    ctx.fillStyle = def.color;
+    ctx.fillRect(x - tw / 2, top + 4, tw, 16);
+    ctx.fillStyle = "#08101c";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, x, top + 12.5);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    return;
+  }
+
+  // The boss pins itself to the right edge of the screen it enters on, so show
+  // the screen it takes over rather than a point.
+  if (def.type === "Boss") {
+    ctx.fillStyle = def.color + "1a";
+    ctx.fillRect(x - SCREEN_W * zoom, RULER_H, SCREEN_W * zoom, ROWS * TILE * zoom);
+  }
+
+  // Anything slower than the terrain's 2px/frame drifts backwards relative to
+  // the tiles. Show where it'll be ~2s after entering.
+  if (def.speed !== SCROLL_PX_PER_FRAME) {
+    const drift = (def.speed - SCROLL_PX_PER_FRAME) * 120 * zoom;   // 120 frames
+    ctx.strokeStyle = def.color + "66";
+    ctx.setLineDash([3, 4]);
+    ctx.beginPath();
+    ctx.moveTo(x, y); ctx.lineTo(x + drift, y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.arc(x + drift, y, 3, 0, Math.PI * 2);
+    ctx.fillStyle = def.color + "66";
+    ctx.fill();
+  }
+
+  const img = spriteView ? spriteFor(def) : null;
+  if (img) {
+    const [sw, sh] = def.size || [TILE, TILE];
+    const w = sw * zoom, h = sh * zoom;
+    ctx.drawImage(img, x - w / 2, y - h / 2, w, h);
+    if (sel) {
+      ctx.strokeStyle = "#fff";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x - w / 2 - 2, y - h / 2 - 2, w + 4, h + 4);
+      ctx.lineWidth = 1;
+    }
+    return;
+  }
+
+  // Simple view: flat disc with the short code (A1, A2, O, P1 …).
+  const code = def.code || "?";
+  const r = code.length > 1 ? 15 : 13;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = def.color;
+  ctx.fill();
+  if (sel) {
+    ctx.strokeStyle = "#fff";
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    ctx.lineWidth = 1;
+  }
+
+  ctx.fillStyle = "#0d0f13";
+  ctx.font = `bold ${code.length > 1 ? 12 : 13}px ui-sans-serif, sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(code, x, y + 0.5);
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+}
+
+function drawHover(sx, sy) {
+  if (!isSpawnTab()) {
+    // Rect tool: preview the block between the pending corner and the cursor.
+    const anchor = rectAnchor || (drag && drag.mode === "rect" ? drag.anchor : null);
+    if (terrainTool === "rect" && anchor) {
+      const v = (drag && drag.mode === "rect") ? drag.value : terrainBrush;
+      const r0 = Math.min(anchor.row, cursor.row), r1 = Math.max(anchor.row, cursor.row);
+      const c0 = Math.min(anchor.col, cursor.col), c1 = Math.max(anchor.col, cursor.col);
+      const x = sx(c0 * TILE), y = sy(r0 * TILE);
+      const w = (c1 - c0 + 1) * TILE * zoom, h = (r1 - r0 + 1) * TILE * zoom;
+
+      ctx.globalAlpha = 0.55;
+      ctx.fillStyle = v === 0 ? "rgba(20,22,26,.9)" : (TILES[v] || {}).color || "#888";
+      ctx.fillRect(x, y, w, h);
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = "rgba(89,166,255,.95)";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
+      ctx.lineWidth = 1;
+
+      ctx.fillStyle = "#fff";
+      ctx.font = "11px ui-monospace, monospace";
+      ctx.fillText(`${c1 - c0 + 1}×${r1 - r0 + 1}`, x + 4, y - 4);
+      return;
+    }
+
+    ctx.strokeStyle = "rgba(89,166,255,.9)";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(sx(cursor.col * TILE) + 1, sy(cursor.row * TILE) + 1,
+                   TILE * zoom - 2, TILE * zoom - 2);
+    ctx.lineWidth = 1;
+    return;
+  }
+
+  const ok = cursor.frame >= 0 && cursor.frame <= maxFrame();
+  ctx.globalAlpha = 0.45;
+  if (ok) {
+    drawSpawn(-1, { type: currentBrushType(), y: cursor.row * TILE },
+              sx(frameToWorldX(cursor.frame)), sy(cursor.row * TILE + TILE / 2));
+  } else {
+    ctx.strokeStyle = "#ff5f56";
+    ctx.lineWidth = 2;
+    const x = sx(cursor.col * TILE + TILE / 2), y = sy(cursor.row * TILE + TILE / 2);
+    ctx.beginPath();
+    ctx.moveTo(x - 9, y - 9); ctx.lineTo(x + 9, y + 9);
+    ctx.moveTo(x + 9, y - 9); ctx.lineTo(x - 9, y + 9);
+    ctx.stroke();
+    ctx.lineWidth = 1;
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawRuler(w, c0, c1, sx) {
+  ctx.fillStyle = "#191c22";
+  ctx.fillRect(0, 0, w, RULER_H);
+  ctx.fillStyle = "#8b94a3";
+  ctx.font = "10px ui-monospace, monospace";
+
+  const step = zoom >= 0.7 ? 5 : zoom >= 0.35 ? 10 : zoom >= 0.18 ? 20 : 50;
+  ctx.beginPath();
+  for (let c = c0 - (c0 % step); c <= c1 + step; c += step) {
+    if (c < 0 || c > cols) continue;
+    const x = Math.round(sx(c * TILE)) + 0.5;
+    ctx.moveTo(x, RULER_H - 7); ctx.lineTo(x, RULER_H);
+    const f = worldXToFrame(c * TILE);
+    ctx.fillText("c" + c, x + 3, 12);
+    if (f >= 0) ctx.fillText((f / FPS).toFixed(1) + "s", x + 3, 24);
+  }
+  ctx.strokeStyle = "rgba(255,255,255,.2)";
+  ctx.stroke();
+
+  ctx.strokeStyle = "#313742";
+  ctx.beginPath();
+  ctx.moveTo(0, RULER_H - 0.5); ctx.lineTo(w, RULER_H - 0.5);
+  ctx.stroke();
+}
+
+// =========================================================================
+// Pointer interaction
+// =========================================================================
+
+let drag = null;   // { mode: "paint"|"select"|"move", ... }
+
+function pointFromEvent(e) {
+  const box = canvas.getBoundingClientRect();
+  const px = e.clientX - box.left;
+  const py = e.clientY - box.top;
+  const wx = scrollX + px / zoom;
+  const wy = (py - RULER_H) / zoom;
+  return { px, py, wx, wy, inRuler: py < RULER_H };
+}
+
+function cellFrom(p) {
+  return {
+    col: Math.floor(p.wx / TILE),
+    row: Math.floor(p.wy / TILE),
+    frame: worldXToFrame(p.wx),
+  };
+}
+
+canvas.addEventListener("contextmenu", e => e.preventDefault());
+
+canvas.addEventListener("pointerdown", e => {
+  const p = pointFromEvent(e);
+  const cell = cellFrom(p);
+  canvas.setPointerCapture(e.pointerId);
+
+  // ruler drag = column range selection
+  if (p.inRuler) {
+    if (cell.col < 0 || cell.col >= cols) return;
+    selection = { a: cell.col, b: cell.col };
+    drag = { mode: "select" };
+    draw(); updateStatus();
+    return;
+  }
+
+  // Spawn tabs may also use the wrap tail past the last column; terrain cannot.
+  const lastCol = isSpawnTab() ? Math.ceil(worldW() / TILE) - 1 : cols - 1;
+  if (cell.row < 0 || cell.row >= ROWS || cell.col < 0 || cell.col > lastCol) return;
+
+  if (!isSpawnTab()) {
+    const v = e.button === 2 ? 0 : terrainBrush;
+
+    if (terrainTool === "rect") {
+      // Second click of a click-click rect completes it.
+      if (rectAnchor) {
+        fillRect(rectAnchor, cell, v);
+        rectAnchor = null;
+        return;
+      }
+      // Otherwise start a drag-rect; if the pointer never moves, pointerup
+      // leaves the corner pending so the next click can finish it instead.
+      drag = { mode: "rect", anchor: { row: cell.row, col: cell.col }, value: v, moved: false };
+      draw();
+      return;
+    }
+
+    beginEdit();
+    drag = { mode: "paint", value: v, touched: false };
+    paintCell(cell.row, cell.col, v);
+    return;
+  }
+
+  // --- spawn tabs (enemy / powerup)
+  const hit = spawnAt(p.wx, p.wy);
+  if (e.button === 2) {
+    if (hit !== null) edit(() => { spawns.delete(hit); selectedFrame = null; return true; });
+    return;
+  }
+  if (hit !== null) {
+    selectedFrame = hit;
+    beginEdit();
+    drag = { mode: "move", frame: hit, moved: false };
+    draw(); updateStatus();
+    return;
+  }
+  if (cell.frame < 0 || cell.frame > maxFrame()) { toast("Outside the spawnable range"); return; }
+  placeSpawn(cell.frame, currentBrushType(), cell.row * TILE);
+});
+
+canvas.addEventListener("pointermove", e => {
+  const p = pointFromEvent(e);
+  const cell = cellFrom(p);
+  const lastCol = (isSpawnTab() ? Math.ceil(worldW() / TILE) : cols) - 1;
+  const inGrid = !p.inRuler && cell.row >= 0 && cell.row < ROWS &&
+                 cell.col >= 0 && cell.col <= lastCol;
+  cursor = inGrid ? cell : null;
+
+  if (drag) {
+    if (drag.mode === "select" && cell.col >= 0 && cell.col < cols) {
+      selection.b = cell.col;
+    } else if (drag.mode === "paint" && inGrid) {
+      paintCell(cell.row, cell.col, drag.value);
+    } else if (drag.mode === "rect" && inGrid) {
+      if (cell.row !== drag.anchor.row || cell.col !== drag.anchor.col) drag.moved = true;
+    } else if (drag.mode === "move" && inGrid) {
+      const s = spawns.get(drag.frame);
+      if (s) {
+        const want = Math.max(0, Math.min(maxFrame(), cell.frame));
+        spawns.delete(drag.frame);
+        const f = freeFrame(want);
+        const target = f === null ? drag.frame : f;
+        const y = typeDef(s.type).marker ? 0 : cell.row * TILE;
+        spawns.set(target, { type: s.type, y });
+        drag.frame = target;
+        selectedFrame = target;
+        drag.moved = true;
+      }
+    }
+  }
+
+  canvas.classList.toggle("blocked",
+    isSpawnTab() && inGrid && (cell.frame < 0 || cell.frame > maxFrame()));
+  draw();
+  updateStatus();
+});
+
+function endDrag() {
+  if (!drag) return;
+  if (drag.mode === "paint") drag.touched ? commitEdit() : discardEdit();
+  else if (drag.mode === "move") drag.moved ? commitEdit() : discardEdit();
+  else if (drag.mode === "rect") {
+    if (drag.moved && cursor) {
+      fillRect(drag.anchor, cursor, drag.value);       // released after dragging
+    } else {
+      rectAnchor = drag.anchor;                        // plain click: wait for the end corner
+      toast("Start corner set — click the end corner (Esc to cancel)");
+    }
+  }
+  drag = null;
+  draw();
+}
+
+canvas.addEventListener("pointerup", endDrag);
+canvas.addEventListener("pointercancel", endDrag);
+canvas.addEventListener("pointerleave", () => { cursor = null; draw(); });
+
+function paintCell(r, c, v) {
+  const same = at(r, c) === v;
+  if (same && !TILE_RULES[v]) return;
+  setAt(r, c, v);
+  const ruled = applyTileRule(r, c, v);
+  if (same && !ruled) return;                    // nothing actually moved
+  if (drag) drag.touched = true;
+  draw();
+}
+
+// --- scrolling
+
+$("hscroll").addEventListener("scroll", () => {
+  scrollX = $("hscroll").scrollLeft / zoom;
+  draw();
+});
+
+$("stage").addEventListener("wheel", e => {
+  e.preventDefault();
+  const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+  scrollX += d / zoom * 1.2;
+  clampScroll();
+  draw();
+}, { passive: false });
+
+function setZoom(z) {
+  const centerWorld = scrollX + worldVisibleW() / 2;
+  zoom = Math.max(0.08, Math.min(1.5, z));
+  $("zoomLabel").textContent = Math.round(zoom * 100) + "%";
+  scrollX = centerWorld - worldVisibleW() / 2;
+  clampScroll();
+  draw();
+}
+
+function scrollToCol(c) {
+  scrollX = Math.max(0, c * TILE - worldVisibleW() / 2);
+  clampScroll();
+  draw();
+}
+
+// =========================================================================
+// Copy / paste of column ranges
+// =========================================================================
+
+function copySelection() {
+  if (!selection) { toast("Drag on the ruler to select columns first"); return; }
+  const a = Math.min(selection.a, selection.b), b = Math.max(selection.a, selection.b);
+  const w = b - a + 1;
+  const data = new Uint8Array(ROWS * w);
+  for (let r = 0; r < ROWS; r++)
+    for (let c = 0; c < w; c++) data[r * w + c] = at(r, a + c);
+  clipboard = { w, data };
+  toast(`Copied ${w} column(s)`);
+}
+
+function pasteAt(startCol) {
+  if (!clipboard) { toast("Nothing copied"); return; }
+  edit(() => {
+    const { w, data } = clipboard;
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < w; c++) {
+        const dst = startCol + c;
+        if (dst >= 0 && dst < cols) setAt(r, dst, data[r * w + c]);
+      }
+    }
+    return true;
+  });
+  toast(`Pasted ${clipboard.w} column(s) at column ${startCol}`);
+}
+
+/**
+ * Run the tileset rule for a cell that was just set to `v`: fill the column
+ * above and/or below it, stopping at the first cell that is already solid.
+ * Returns whether anything changed. Callers own the undo snapshot.
+ */
+function applyTileRule(r, c, v) {
+  const rule = TILE_RULES[v];
+  if (!rule) return false;
+  let changed = false;
+
+  if (rule.below) {
+    for (let rr = r + 1; rr < ROWS; rr++) {
+      if (at(rr, c) !== 0) break;                // never overwrite existing terrain
+      setAt(rr, c, rule.below);
+      changed = true;
+    }
+  }
+  if (rule.above) {
+    for (let rr = r - 1; rr >= 0; rr--) {
+      if (at(rr, c) !== 0) break;
+      setAt(rr, c, rule.above);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/**
+ * Fill the inclusive block between two cells with `v`. Corners in any order.
+ * With a composite brush selected the block gets capped edges: `left` down the
+ * first column, `right` down the last, `mid` between. Erasing ignores all that.
+ */
+function fillRect(a, b, v) {
+  const r0 = Math.max(0, Math.min(a.row, b.row));
+  const r1 = Math.min(ROWS - 1, Math.max(a.row, b.row));
+  const c0 = Math.max(0, Math.min(a.col, b.col));
+  const c1 = Math.min(cols - 1, Math.max(a.col, b.col));
+  const brush = v === 0 ? null : terrainBrushDef;
+
+  edit(() => {
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        let id = v;
+        if (brush && c1 > c0) id = c === c0 ? brush.left : c === c1 ? brush.right : brush.mid;
+        else if (brush) id = brush.mid;                     // one column wide
+        setAt(r, c, id);
+      }
+    }
+    // Everything inside the block is solid now, so only its top and bottom
+    // edges have anywhere to spread to.
+    for (let c = c0; c <= c1; c++) {
+      applyTileRule(r0, c, at(r0, c));
+      if (r1 !== r0) applyTileRule(r1, c, at(r1, c));
+    }
+    return true;
+  });
+
+  const w = c1 - c0 + 1, h = r1 - r0 + 1;
+  const what = v === 0 ? "Empty"
+             : brush   ? brush.label
+             : (TILES[v] || {}).label || v;
+  toast(`Filled ${w}×${h} tiles with ${what}`);
+}
+
+function fillSelection(v) {
+  if (!selection) return;
+  const a = Math.min(selection.a, selection.b), b = Math.max(selection.a, selection.b);
+  edit(() => {
+    for (let r = 0; r < ROWS; r++) for (let c = a; c <= b; c++) setAt(r, c, v);
+    return true;
+  });
+}
+
+// =========================================================================
+// Warnings
+// =========================================================================
+
+/** Vertical open runs in a column, as [startRow, endRow] inclusive pairs. */
+function openRuns(c) {
+  const runs = [];
+  let start = -1;
+  for (let r = 0; r < ROWS; r++) {
+    const solid = at(r, c) !== 0;
+    if (!solid && start < 0) start = r;
+    if (solid && start >= 0) { runs.push([start, r - 1]); start = -1; }
+  }
+  if (start >= 0) runs.push([start, ROWS - 1]);
+  return runs;
+}
+
+function computeWarnings() {
+  const colOf = f => Math.floor(frameToWorldX(f) / TILE);
+  const out = [];
+
+  // Terrain: collapse consecutive columns with the same problem into one entry.
+  let run = null;
+  const flush = () => {
+    if (!run) return;
+    const where = run.a === run.b ? `col ${run.a}` : `cols ${run.a}–${run.b}`;
+    out.push({ level: run.level, msg: run.msg, where, col: run.a });
+    run = null;
+  };
+
+  for (let c = 0; c < cols; c++) {
+    const runs = openRuns(c);
+    let level = null, msg = null;
+
+    if (runs.length === 0) {
+      level = "error";
+      msg = "Impassable — solid from row 0 to row 13. This softlocks the stage.";
+    } else {
+      const biggest = Math.max(...runs.map(([s, e]) => e - s + 1));
+      // A gap the player can actually reach: its top must sit at or above y=640.
+      const reachable = runs.some(([s]) => s * TILE <= PLAYER_MAX_Y);
+      if (!reachable) {
+        level = "error";
+        msg = "Only opening is below y=640 — the player cannot fly that low.";
+      } else if (biggest < 2) {
+        level = "error";
+        msg = "Widest gap is 1 tile (50px) — player is 45px tall, effectively lethal.";
+      } else if (biggest < 3) {
+        level = "warn";
+        msg = "Widest gap is 2 tiles (100px) — tight but fair.";
+      }
+    }
+
+    if (level) {
+      if (run && run.level === level && run.msg === msg && run.b === c - 1) run.b = c;
+      else { flush(); run = { level, msg, a: c, b: c }; }
+    } else flush();
+  }
+  flush();
+
+  // Unknown spawn types would silently spawn nothing in-game.
+  for (const [f, s] of spawns) {
+    if (!TYPES[s.type]) {
+      out.push({
+        level: "error",
+        msg: `Type "${s.type}" is not in config.js — the game will spawn nothing.`,
+        where: `frame ${f}`,
+        col: colOf(f),
+      });
+    }
+  }
+
+  // --- stage-ending rules (LEVEL_FORMAT_V2.md §2) --------------------------
+  // Which stage this is comes from the content, not from a setting: a Boss
+  // means stage 2, a StageEnd means stage 1. Nothing to pick, nothing to keep
+  // in sync with the filename.
+
+  const entries = [...spawns.entries()].sort((a, b) => a[0] - b[0]);
+  const ends = entries.filter(([, s]) => s.type === "StageEnd");
+  const bosses = entries.filter(([, s]) => s.type === "Boss");
+  const lastFrame = entries.length ? entries[entries.length - 1][0] : -1;
+
+  if (ends.length && bosses.length) {
+    out.push({
+      level: "error",
+      msg: "StageEnd and Boss in one stage — stage 1 ends on the marker, stage 2 on the boss.",
+      where: `frame ${bosses[0][0]}`, col: colOf(bosses[0][0]),
+    });
+  } else if (!ends.length && !bosses.length && entries.length) {
+    out.push({
+      level: "warn",
+      msg: "No ending — stage 1 needs one StageEnd, stage 2 needs one Boss.",
+      where: "stage", col: cols - 1,
+    });
+  }
+
+  // Stage 1: exactly one StageEnd, and it has to be the last line.
+  if (ends.length) {
+    if (ends.length > 1) {
+      out.push({
+        level: "error",
+        msg: `${ends.length} StageEnd markers — a stage must have exactly one.`,
+        where: `frame ${ends[1][0]}`, col: colOf(ends[1][0]),
+      });
+    }
+    const last = ends[ends.length - 1][0];
+    if (last !== lastFrame) {
+      const after = entries.filter(([f]) => f > last).length;
+      out.push({
+        level: "error",
+        msg: `${after} spawn(s) after the StageEnd — nothing past it ever runs.`,
+        where: `after frame ${last}`, col: colOf(last),
+      });
+    }
+  }
+
+  // Stage 2: exactly one Boss, nothing after it, quiet before it, open arena.
+  if (bosses.length) {
+    if (bosses.length > 1) {
+      out.push({
+        level: "error",
+        msg: `${bosses.length} Boss spawns — a stage must have exactly one.`,
+        where: `frame ${bosses[1][0]}`, col: colOf(bosses[1][0]),
+      });
+    }
+    const bf = bosses[0][0];
+    const after = entries.filter(([f]) => f > bf);
+    if (after.length) {
+      out.push({
+        level: "error",
+        msg: `${after.length} spawn(s) after the Boss — the fight needs the screen to itself.`,
+        where: `frame ${after[0][0]}`, col: colOf(after[0][0]),
+      });
+    }
+    const before = entries.filter(([f]) => f < bf);
+    if (before.length) {
+      const quiet = bf - before[before.length - 1][0];
+      if (quiet < 500) {
+        out.push({
+          level: "warn",
+          msg: `Only ${quiet} frames (${(quiet / FPS).toFixed(1)}s) of quiet before the Boss — leave 500+.`,
+          where: `frame ${bf}`, col: colOf(bf),
+        });
+      }
+    }
+    // The boss is pinned to the right edge while the terrain keeps scrolling,
+    // so everything from its column on has to be open sky.
+    const arenaFrom = Math.max(0, colOf(bf) - Math.ceil(SCREEN_W / TILE));
+    let blocked = 0;
+    for (let c = arenaFrom; c < cols; c++) {
+      for (let r = 0; r < ROWS; r++) if (at(r, c)) { blocked++; break; }
+    }
+    if (blocked) {
+      out.push({
+        level: "warn",
+        msg: `${blocked} column(s) of terrain in the boss arena (cols ${arenaFrom}–${cols - 1}) — the fight wants an open field.`,
+        where: `col ${arenaFrom}+`, col: arenaFrom,
+      });
+    }
+  }
+
+  // Enemies outside the usable band read fine in the editor but hug the edges
+  // in game. Collapsed into one row so it never floods the panel.
+  const offBand = entries.filter(([, s]) => {
+    const d = typeDef(s.type);
+    return (d.category || "enemy") === "enemy" && (s.y < 80 || s.y > 560);
+  });
+  if (offBand.length) {
+    out.push({
+      level: "info",
+      msg: `${offBand.length} enemy spawn(s) outside the usual y 80–560 band.`,
+      where: `frame ${offBand[0][0]}`, col: colOf(offBand[0][0]),
+    });
+  }
+
+  // Pacing: long stretches with no spawns and no terrain change. The stretch
+  // after the Boss / StageEnd is intentional, so it is not counted.
+  const stop = bosses.length ? bosses[0][0]
+             : ends.length   ? ends[ends.length - 1][0]
+             : maxFrame();
+  const frames = entries.map(([f]) => f).filter(f => f <= stop);
+  const marks = [0, ...frames, stop];
+  for (let i = 0; i < marks.length - 1; i++) {
+    const gap = marks[i + 1] - marks[i];
+    if (gap < 600) continue;                                  // < 10 seconds
+    const cA = colOf(marks[i]);
+    const cB = colOf(marks[i + 1]);
+    if (colSliceIsStatic(cA, cB)) {
+      out.push({
+        level: "info",
+        msg: `${(gap / FPS).toFixed(0)}s with no spawns and unchanging terrain — dead air.`,
+        where: `frames ${marks[i]}–${marks[i + 1]}`,
+        col: cA,
+      });
+    }
+  }
+
+  return out;
+}
+
+/** True if every column in [a,b) is identical to the first — nothing happens visually. */
+function colSliceIsStatic(a, b) {
+  a = Math.max(0, a); b = Math.min(cols, b);
+  for (let c = a + 1; c < b; c++) {
+    for (let r = 0; r < ROWS; r++) if (at(r, c) !== at(r, a)) return false;
+  }
+  return true;
+}
+
+function renderWarnings(list) {
+  const box = $("warnings");
+  box.innerHTML = "";
+  if (!list.length) {
+    box.classList.add("collapsed");
+    return;
+  }
+  box.classList.remove("collapsed");
+  const order = { error: 0, warn: 1, info: 2 };
+  list.sort((x, y) => order[x.level] - order[y.level] || x.col - y.col);
+  for (const wn of list.slice(0, 200)) {
+    const row = document.createElement("div");
+    row.className = "warn-row " + wn.level;
+    row.innerHTML =
+      `<span class="tag">${wn.level.toUpperCase()}</span>` +
+      `<span>${wn.msg}</span>` +
+      `<span class="where">${wn.where}</span>`;
+    row.onclick = () => scrollToCol(wn.col);
+    box.appendChild(row);
+  }
+  if (list.length > 200) {
+    const more = document.createElement("div");
+    more.className = "warn-row info";
+    more.innerHTML = `<span class="tag">…</span><span>${list.length - 200} more not shown</span>`;
+    box.appendChild(more);
+  }
+}
+
+// =========================================================================
+// CSV export / import
+// =========================================================================
+
+function terrainCSV() {
+  const legend = TILE_VALUES.map(v => `${v} = ${TILES[v].label.toLowerCase()}`).join(", ");
+  const lines = ["# 0 = empty, " + legend];
+  for (let r = 0; r < ROWS; r++) {
+    const row = new Array(cols);
+    for (let c = 0; c < cols; c++) row[c] = at(r, c);
+    lines.push(row.join(","));
+  }
+  return lines.join("\n") + "\n";
+}
+
+function spawnsCSV() {
+  const lines = ["# frame,type,x,y"];
+  for (const f of [...spawns.keys()].sort((a, b) => a - b)) {
+    const s = spawns.get(f);
+    // Markers carry no position — the spec wants 0,0 for those.
+    const marker = (TYPES[s.type] || {}).marker;
+    lines.push(marker ? `${f},${s.type},0,0` : `${f},${s.type},${SCREEN_W},${s.y}`);
+  }
+  return lines.join("\n") + "\n";
+}
+
+function download(name, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+function save() {
+  const name = ($("stageName").value.trim() || "scene1").replace(/[^\w.-]/g, "_");
+  download(`${name}-terrain.csv`, terrainCSV());
+  setTimeout(() => download(`${name}-spawns.csv`, spawnsCSV()), 250);
+  toast(`Saved ${name}-terrain.csv and ${name}-spawns.csv → copy both into src/levels/`);
+}
+
+const dataLines = text =>
+  text.split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith("#"));
+
+function parseTerrain(text) {
+  const rows = dataLines(text).map(l => l.split(",").map(v => parseInt(v, 10) || 0));
+  if (!rows.length) throw new Error("terrain file has no data rows");
+  const w = Math.max(...rows.map(r => r.length));
+  const grid = new Uint8Array(ROWS * w);
+  for (let r = 0; r < Math.min(ROWS, rows.length); r++)
+    for (let c = 0; c < rows[r].length; c++) grid[r * w + c] = rows[r][c];   // short rows pad with 0
+  return { w, grid, rowCount: rows.length };
+}
+
+function parseSpawns(text) {
+  const map = new Map();
+  let dupes = 0;
+  for (const line of dataLines(text)) {
+    const p = line.split(",");
+    if (p.length < 4) continue;
+    const f = parseInt(p[0], 10);
+    const type = p[1].trim();
+    const y = parseInt(p[3], 10);
+    if (!Number.isFinite(f) || !Number.isFinite(y)) continue;
+    if (map.has(f)) dupes++;
+    map.set(f, { type, y });
+  }
+  return { map, dupes };
+}
+
+/** Loads a terrain file, a spawn file, or both — whatever you hand it. */
+async function loadFiles(files) {
+  let nextCols = null, nextTerrain = null, nextSpawns = null;
+  const notes = [];
+
+  for (const file of files) {
+    const text = await file.text();
+    const isSpawn = /spawn/i.test(file.name) || /^\s*#?\s*frame\s*,/i.test(text);
+    try {
+      if (isSpawn) {
+        const { map, dupes } = parseSpawns(text);
+        nextSpawns = map;
+        if (dupes) notes.push(`${dupes} duplicate frame(s) in the spawn file were merged`);
+        const unknown = new Set([...map.values()].map(s => s.type).filter(t => !TYPES[t]));
+        if (unknown.size) notes.push(`unknown type(s) kept as-is: ${[...unknown].join(", ")}`);
+      } else {
+        const t = parseTerrain(text);
+        nextCols = t.w;
+        nextTerrain = t.grid;
+        if (t.rowCount !== ROWS) notes.push(`terrain had ${t.rowCount} rows, expected ${ROWS}`);
+      }
+    } catch (err) {
+      alert(`Could not read ${file.name}: ${err.message}`);
+      return;
+    }
+    // The stage name only decides what the saved files are called.
+    const m = file.name.match(/^(.*?)-(terrain|spawns)\.csv$/i);
+    if (m) $("stageName").value = m[1];
+  }
+
+  edit(() => {
+    if (nextTerrain) { cols = nextCols; terrain = nextTerrain; }
+    if (nextSpawns) spawns = nextSpawns;
+    // Drop spawns the (possibly new) length can't hold.
+    const lim = maxFrame();
+    for (const f of [...spawns.keys()]) if (f < 0 || f > lim) spawns.delete(f);
+    selection = null;
+    selectedFrame = null;
+    return true;
+  });
+
+  $("colsInput").value = cols;
+  scrollX = 0;
+  clampScroll();
+  toast(notes.length ? "Loaded — " + notes.join("; ") : "Loaded");
+}
+
+// =========================================================================
+// UI wiring
+// =========================================================================
+
+/** Palette swatch: sprite thumbnail in Sprite view, flat colour otherwise. */
+function swatchStyle(def) {
+  const img = spriteView ? spriteFor(def) : null;
+  return img
+    ? `background-image:url("${img.src}");background-color:transparent`
+    : `background:${def.color}`;
+}
+
+function buildPalette() {
+  const box = $("palette");
+  box.innerHTML = "";
+
+  if (!isSpawnTab()) {
+    // Empty first, then each configured tile value.
+    const empty = document.createElement("button");
+    empty.innerHTML = `<span class="swatch" style="background:transparent"></span>Empty`;
+    empty.className = terrainBrush === 0 ? "on" : "";
+    empty.onclick = () => { terrainBrush = 0; buildPalette(); };
+    box.appendChild(empty);
+
+    for (const v of TILE_VALUES) {
+      const def = TILES[v];
+      const b = document.createElement("button");
+      b.innerHTML = `<span class="swatch" style="${swatchStyle(def)}"></span>${def.label}`;
+      b.className = v === terrainBrush && !terrainBrushDef ? "on" : "";
+      b.onclick = () => { terrainBrush = v; terrainBrushDef = null; buildPalette(); };
+      box.appendChild(b);
+    }
+
+    // Composite brushes paint their `mid` tile and cap the edges on rect fill.
+    for (const br of BRUSHES) {
+      const b = document.createElement("button");
+      const caps = [br.left, br.mid, br.right]
+        .map(v => `<span class="swatch" style="${swatchStyle(TILES[v] || {})};width:9px;margin-right:1px"></span>`)
+        .join("");
+      b.innerHTML = caps + " " + br.label;
+      b.className = terrainBrushDef === br ? "on" : "";
+      b.title = `Rect fill caps the block: ${(TILES[br.left] || {}).label} … ${(TILES[br.right] || {}).label}`;
+      b.onclick = () => { terrainBrushDef = br; terrainBrush = br.mid; buildPalette(); };
+      box.appendChild(b);
+    }
+    return;
+  }
+
+  const list = typesIn(tab);
+  if (!list.length) {
+    box.innerHTML = `<span style="color:var(--dim)">No "${tab}" types in config.js</span>`;
+    return;
+  }
+  for (const def of list) {
+    const b = document.createElement("button");
+    b.innerHTML = `<span class="swatch" style="${swatchStyle(def)}"></span>${def.code} · ${def.type}`;
+    b.className = def.type === currentBrushType() ? "on" : "";
+    b.title = def.note || def.type;
+    b.onclick = () => { brushFor[tab] = def.type; buildPalette(); draw(); };
+    box.appendChild(b);
+  }
+}
+
+function setTool(t) {
+  terrainTool = t;
+  rectAnchor = null;
+  $("toolBrush").className = t === "brush" ? "on" : "";
+  $("toolRect").className  = t === "rect"  ? "on" : "";
+  setHelp();
+  draw();
+}
+
+function setHelp() {
+  $("help").textContent =
+    isSpawnTab()             ? "click = place · drag marker = move · right-click / Delete = remove"
+    : terrainTool === "rect" ? "click start, click end (or drag) = fill block · right-click = erase block"
+    :                          "drag ruler = select cols · Ctrl+C/V · right-drag = erase";
+}
+
+function setTab(t) {
+  tab = t;
+  rectAnchor = null;
+  $("tabTerrain").className = t === "terrain" ? "on" : "";
+  $("tabEnemy").className   = t === "enemy"   ? "on" : "";
+  $("tabPowerup").className = t === "powerup" ? "on" : "";
+  $("tabSpecial").className = t === "special" ? "on" : "";
+  $("tools").style.display = t === "terrain" ? "" : "none";
+  setHelp();
+  buildPalette();
+  draw();
+}
+
+// GIF sprites only advance while something redraws the canvas, so Sprite view
+// ticks a slow repaint. Cheap: draw() only touches the visible columns.
+let animTimer = null;
+function setAnimation() {
+  clearInterval(animTimer);
+  animTimer = null;
+  const wanted = spriteView && CFG.animateSprites !== false &&
+    TYPE_LIST.some(t => /\.gif$/i.test(t.sprite || "") && spriteFor(t));
+  if (wanted) animTimer = setInterval(() => { if (!document.hidden) draw(); }, 120);
+}
+
+function setSpriteView(on) {
+  spriteView = on;
+  $("btnView").textContent = on ? "Sprite view" : "Simple view";
+  $("btnView").className = on ? "on" : "";
+  buildPalette();
+  setAnimation();
+  draw();
+}
+
+let toastTimer = null;
+function toast(msg) {
+  const el = $("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 3400);
+}
+
+function fmtTime(frames) {
+  const s = frames / FPS;
+  return `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+}
+
+function updateStatus() {
+  const lim = maxFrame();
+  $("stLen").textContent = `${cols} cols · ${fmtTime(lim)} (${lim} frames)`;
+  $("lenLabel").textContent = `= ${fmtTime(lim)}`;
+
+  let enemies = 0, powerups = 0;
+  for (const s of spawns.values()) {
+    if (typeDef(s.type).category === "powerup") powerups++; else enemies++;
+  }
+  $("stSpawns").textContent = `${spawns.size} (${enemies} enemy, ${powerups} power-up)`;
+
+  if (cursor) {
+    const f = cursor.frame;
+    $("stCursor").textContent =
+      `col ${cursor.col}, row ${cursor.row}` +
+      (f >= 0 && f <= lim ? ` · frame ${f} (${(f / FPS).toFixed(2)}s)` : " · outside spawn range");
+  } else {
+    $("stCursor").textContent = "—";
+  }
+
+  if (selection) {
+    const a = Math.min(selection.a, selection.b), b = Math.max(selection.a, selection.b);
+    $("stSel").textContent = `Selected cols ${a}–${b} (${b - a + 1})`;
+  } else $("stSel").textContent = "";
+
+  $("btnUndo").disabled = !undoStack.length;
+  $("btnRedo").disabled = !redoStack.length;
+}
+
+let warnTimer = null;
+function onChange() {
+  draw();
+  updateStatus();
+  clearTimeout(warnTimer);
+  warnTimer = setTimeout(() => renderWarnings(computeWarnings()), 220);
+}
+
+// --- buttons
+
+$("tabTerrain").onclick = () => setTab("terrain");
+$("tabEnemy").onclick   = () => setTab("enemy");
+$("tabPowerup").onclick = () => setTab("powerup");
+$("tabSpecial").onclick = () => setTab("special");
+$("btnView").onclick    = () => setSpriteView(!spriteView);
+$("toolBrush").onclick  = () => setTool("brush");
+$("toolRect").onclick   = () => setTool("rect");
+$("btnUndo").onclick = undo;
+$("btnRedo").onclick = redo;
+$("btnZoomIn").onclick = () => setZoom(zoom * 1.35);
+$("btnZoomOut").onclick = () => setZoom(zoom / 1.35);
+$("btnSave").onclick = save;
+$("btnLoad").onclick = () => $("fileInput").click();
+$("fileInput").onchange = e => {
+  if (e.target.files.length) loadFiles([...e.target.files]);
+  e.target.value = "";
+};
+$("colsInput").onchange = e => setCols(parseInt(e.target.value, 10));
+
+// --- keyboard
+
+const TAB_ORDER = ["terrain", "enemy", "powerup", "special"];
+
+window.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT") return;
+  const mod = e.metaKey || e.ctrlKey;
+
+  if (mod && e.key.toLowerCase() === "z") {
+    e.preventDefault();
+    e.shiftKey ? redo() : undo();
+    return;
+  }
+  if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); return; }
+  if (mod && e.key.toLowerCase() === "c") { e.preventDefault(); copySelection(); return; }
+  if (mod && e.key.toLowerCase() === "v") {
+    e.preventDefault();
+    pasteAt(cursor ? cursor.col : (selection ? Math.min(selection.a, selection.b) : 0));
+    return;
+  }
+  if (mod && e.key.toLowerCase() === "s") { e.preventDefault(); save(); return; }
+
+  if (e.key === "Delete" || e.key === "Backspace") {
+    if (isSpawnTab() && selectedFrame !== null) {
+      const f = selectedFrame;
+      edit(() => { spawns.delete(f); selectedFrame = null; return true; });
+    } else if (!isSpawnTab() && selection) {
+      fillSelection(0);
+    }
+    return;
+  }
+
+  if (e.key === "Escape") {
+    selection = null; selectedFrame = null; rectAnchor = null;
+    draw(); updateStatus();
+    return;
+  }
+  if (e.key === "Tab") {
+    e.preventDefault();
+    setTab(TAB_ORDER[(TAB_ORDER.indexOf(tab) + 1) % TAB_ORDER.length]);
+    return;
+  }
+  if (e.key.toLowerCase() === "v") { setSpriteView(!spriteView); return; }
+  if (!isSpawnTab() && e.key.toLowerCase() === "b") { setTool("brush"); return; }
+  if (!isSpawnTab() && e.key.toLowerCase() === "r") { setTool("rect"); return; }
+
+  // Number keys pick a brush within the current tab.
+  const n = "123456789".indexOf(e.key);
+  if (!isSpawnTab()) {
+    if (e.key === "0") { terrainBrush = 0; terrainBrushDef = null; buildPalette(); return; }
+    if (n >= 0 && n < TILE_VALUES.length) {
+      terrainBrush = TILE_VALUES[n];
+      terrainBrushDef = null;
+      buildPalette();
+    }
+    return;
+  }
+  const list = typesIn(tab);
+  if (n >= 0 && n < list.length) { brushFor[tab] = list[n].type; buildPalette(); draw(); }
+});
+
+window.addEventListener("resize", resizeCanvas);
+
+// The warnings panel and the h-scrollbar shrink/grow #stage without a window
+// resize, which leaves the canvas backing store at the old size. Watch the
+// element itself so the backing store always matches its CSS box.
+if (window.ResizeObserver) {
+  let roPending = false;
+  new ResizeObserver(() => {
+    if (roPending) return;
+    roPending = true;
+    requestAnimationFrame(() => { roPending = false; resizeCanvas(); });
+  }).observe($("stage"));
+}
+window.addEventListener("beforeunload", e => {
+  if (undoStack.length) { e.preventDefault(); e.returnValue = ""; }
+});
+
+// --- boot
+
+loadAllSprites();
+setSpriteView(!!CFG.startInSpriteView && anySpritesConfigured());
+setTool("brush");
+setTab("terrain");
+$("zoomLabel").textContent = Math.round(zoom * 100) + "%";
+resizeCanvas();
+onChange();
+</script>
+</body>
+</html>
